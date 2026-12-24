@@ -11,6 +11,9 @@ export interface RegisterUserData {
 export class LoginPage extends BasePage {
   readonly loginCard: Locator;
   readonly registerCard: Locator;
+  readonly loginError: Locator;
+  readonly registerError: Locator;
+  readonly snackBar: Locator;
   readonly loginUsernameInput: Locator;
   readonly loginPasswordInput: Locator;
   readonly loginSubmitButton: Locator;
@@ -25,6 +28,9 @@ export class LoginPage extends BasePage {
     super(page);
     this.loginCard = page.locator('mat-card').filter({ has: page.locator('#login-username') });
     this.registerCard = page.locator('mat-card').filter({ has: page.locator('#reg-username') });
+    this.loginError = this.loginCard.locator('mat-card-content > div').first();
+    this.registerError = this.registerCard.locator('mat-card-content > div').first();
+    this.snackBar = page.locator('mat-snack-bar-container:not([mat-exit])').last();
 
     this.loginUsernameInput = page.locator('#login-username');
     this.loginPasswordInput = page.locator('#login-password');
@@ -46,6 +52,17 @@ export class LoginPage extends BasePage {
     await this.loginUsernameInput.fill(username);
     await this.loginPasswordInput.fill(password);
     await this.loginSubmitButton.click();
+  }
+
+  async loginExpectingFailure(username: string, password: string): Promise<number> {
+    const authResponsePromise = this.page.waitForResponse(
+      (res) =>
+        res.request().method() === 'POST' && res.url().includes('/user/authenticate'),
+      { timeout: 15_000 }
+    );
+    await this.login(username, password);
+    const response = await authResponsePromise;
+    return response.status();
   }
 
   async register(data: RegisterUserData): Promise<void> {

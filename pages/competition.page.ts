@@ -1,5 +1,6 @@
 import { Locator, Page } from '@playwright/test';
 import { BasePage } from './base.page';
+import { PredictionTileComponent } from './prediction-tile.component';
 
 export type CompetitionTab = 'Predictions' | 'Leagues' | 'Teams' | 'About';
 
@@ -53,5 +54,52 @@ export class CompetitionPage extends BasePage {
   async openLeague(name: string, scope: 'public' | 'your' = 'your'): Promise<void> {
     await this.getLeagueLink(name, scope).click();
     await this.page.waitForURL('**/league/**');
+  }
+
+  getTile(index: number): PredictionTileComponent {
+    return new PredictionTileComponent(this.page, this.predictionTiles.nth(index));
+  }
+
+  getEditableTile(index = 0): PredictionTileComponent {
+    const editableTiles = this.predictionTiles.filter({
+      has: this.page.locator('input[type="number"]:not([disabled])'),
+    });
+    return new PredictionTileComponent(this.page, editableTiles.nth(index));
+  }
+
+  async toggleMatchOfTheWeekFilter(): Promise<void> {
+    const prefPromise = this.page.waitForResponse(
+      (res) =>
+        res.request().method() === 'PUT' &&
+        res.url().includes('/league-preferences') &&
+        res.ok(),
+      { timeout: 15_000 }
+    );
+    await this.matchOfTheWeekToggleButton.click();
+    await prefPromise;
+  }
+
+  async createPrivateLeague(name: string, isCasual = false): Promise<void> {
+    await this.createLeagueNameInput.fill(name);
+    if (isCasual) {
+      await this.createLeagueCasualCheckbox.check();
+    } else if (await this.createLeagueCasualCheckbox.isChecked()) {
+      await this.createLeagueCasualCheckbox.uncheck();
+    }
+    await this.createLeagueButton.click();
+    await this.page.waitForURL('**/league/**');
+  }
+
+  async joinPrivateLeague(code: string): Promise<void> {
+    const joinPromise = this.page.waitForResponse(
+      (res) =>
+        res.request().method() === 'PUT' &&
+        res.url().includes('/join-by-code') &&
+        res.ok(),
+      { timeout: 15_000 }
+    );
+    await this.joinLeagueCodeInput.fill(code);
+    await this.joinLeagueButton.click();
+    await joinPromise;
   }
 }

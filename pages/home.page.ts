@@ -37,13 +37,36 @@ export class HomePage extends BasePage {
     await this.joinDialog.waitFor({ state: 'visible' });
   }
 
+  async getFirstAvailableCompetitionName(): Promise<string> {
+    const link = this.joinDialog.locator('tbody tr.mat-mdc-row a').first();
+    await link.waitFor({ state: 'visible' });
+    return (await link.innerText()).trim();
+  }
+
   async joinCompetitionFromModal(name: string): Promise<void> {
     const row = this.joinDialog.locator('tbody tr').filter({ hasText: name }).first();
+    const joinPromise = this.page.waitForResponse(
+      (res) => res.request().method() === 'PUT' && /\/join\/\d+/.test(res.url()) && res.ok(),
+      { timeout: 15_000 }
+    );
     await row.getByRole('button', { name: 'Join', exact: true }).click();
+    await joinPromise;
+    await row.waitFor({ state: 'hidden' });
   }
 
   async closeJoinCompetitionsModal(): Promise<void> {
     await this.joinDialog.getByRole('button', { name: 'Close' }).click();
     await this.joinDialog.waitFor({ state: 'hidden' });
+  }
+
+  async ensureCompetitionJoined(name: string): Promise<void> {
+    await this.yourCompetitionsCard.waitFor({ state: 'visible' });
+    await this.page.waitForLoadState('networkidle');
+    if (await this.getCompetitionLink(name).isVisible()) {
+      return;
+    }
+    await this.openJoinCompetitionsModal();
+    await this.joinCompetitionFromModal(name);
+    await this.closeJoinCompetitionsModal();
   }
 }

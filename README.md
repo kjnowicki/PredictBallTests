@@ -29,7 +29,11 @@ npm run report        # View last HTML report
 ## Structure
 
 - `config/env.ts` — Environment configuration and `.env` loader
-- `pages/` — Page Object Models (`BasePage`, `LoginPage`, `HomePage`, `CompetitionPage`, `LeaguePage`, `CalendarPage`)
+- `helpers/test-user.ts` — Unique fresh-user generator and self-cleaning account deletion helper
+- `pages/` — Page Object Models (`BasePage`, `LoginPage`, `HomePage`, `CompetitionPage`, `PredictionTileComponent`, `LeaguePage`, `CalendarPage`, `ProfilePage`)
 - `fixtures/pages.fixture.ts` — Custom Playwright test fixtures injecting POMs
 - `tests/auth.setup.ts` — Authenticates `tester` once and stores `playwright/.auth/tester.json`
 - `tests/smokes/` — Small, focused smoke specs (auth guard, home, competition view, calendar view)
+- `tests/predictions/` — Score & scorer persistence, 0-0 draw completion, Match of the Week filter, calendar filtering
+- `tests/account/` — Invalid login, fresh-user registration + joining competition, profile display name / password / deletion
+- `tests/leagues/` — Standard and casual private league creation & join-by-code flows

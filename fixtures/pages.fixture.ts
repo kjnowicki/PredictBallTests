@@ -4,6 +4,7 @@ import { HomePage } from '../pages/home.page';
 import { CompetitionPage } from '../pages/competition.page';
 import { LeaguePage } from '../pages/league.page';
 import { CalendarPage } from '../pages/calendar.page';
+import { ProfilePage } from '../pages/profile.page';
 
 type PageFixtures = {
   loginPage: LoginPage;
@@ -11,6 +12,7 @@ type PageFixtures = {
   competitionPage: CompetitionPage;
   leaguePage: LeaguePage;
   calendarPage: CalendarPage;
+  profilePage: ProfilePage;
 };
 
 export const test = base.extend<PageFixtures>({
@@ -28,6 +30,9 @@ export const test = base.extend<PageFixtures>({
   },
   calendarPage: async ({ page }, use) => {
     await use(new CalendarPage(page));
+  },
+  profilePage: async ({ page }, use) => {
+    await use(new ProfilePage(page));
   },
 });
 

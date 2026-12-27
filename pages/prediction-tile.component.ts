@@ -23,12 +23,17 @@ export class PredictionTileComponent {
     const savePromise = this.page.waitForResponse(
       (res) =>
         res.request().method() === 'PUT' &&
-        /\/user\/\d+\/competition\/\d+\/prediction\/\d+/.test(res.url()) &&
-        res.ok(),
+        /\/user\/\d+\/competition\/\d+\/prediction\/\d+/.test(res.url()),
       { timeout: 15_000 }
     );
     await action();
-    await savePromise;
+    const res = await savePromise;
+    if (!res.ok()) {
+      const body = await res.text().catch(() => '');
+      throw new Error(
+        `Saving prediction failed (${res.status()} ${res.url()}): ${body.trim()}`
+      );
+    }
   }
 
   async setScore(home: number, away: number): Promise<void> {

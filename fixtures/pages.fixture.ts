@@ -5,6 +5,7 @@ import { CompetitionPage } from '../pages/competition.page';
 import { LeaguePage } from '../pages/league.page';
 import { CalendarPage } from '../pages/calendar.page';
 import { ProfilePage } from '../pages/profile.page';
+import { TestDataClient } from '../helpers/test-data';
 
 type PageFixtures = {
   loginPage: LoginPage;
@@ -13,6 +14,7 @@ type PageFixtures = {
   leaguePage: LeaguePage;
   calendarPage: CalendarPage;
   profilePage: ProfilePage;
+  testData: TestDataClient;
 };
 
 export const test = base.extend<PageFixtures>({
@@ -33,6 +35,9 @@ export const test = base.extend<PageFixtures>({
   },
   profilePage: async ({ page }, use) => {
     await use(new ProfilePage(page));
+  },
+  testData: async ({ request }, use) => {
+    await use(new TestDataClient(request));
   },
 });
 

@@ -1,0 +1,114 @@
+name: E2E Tests
+
+on:
+  workflow_call:
+    inputs:
+      target_url:
+        description: 'Target Tailscale URL (*.ts.net) to run Playwright tests against'
+        required: true
+        type: string
+      test_ref:
+        description: 'Branch, tag, or commit SHA of PredictBallTests to run'
+        required: false
+        default: 'main'
+        type: string
+    secrets:
+      TEST_USERNAME:
+        required: false
+      TEST_PASSWORD:
+        required: false
+
+  workflow_dispatch:
+    inputs:
+      target_url:
+        description: 'Target Tailscale URL (*.ts.net) to run Playwright tests against'
+        required: true
+        type: string
+      test_ref:
+        description: 'Branch, tag, or commit SHA of PredictBallTests to run'
+        required: false
+        default: 'main'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  playwright:
+    name: Playwright E2E
+    runs-on: self-hosted
+    timeout-minutes: 20
+    concurrency:
+      # Serializes runs targeting the same environment to avoid PutUser ID collisions
+      group: e2e-${{ inputs.target_url }}
+      cancel-in-progress: false
+
+    steps:
+      - name: Checkout PredictBallTests
+        uses: actions/checkout@v4
+        with:
+          repository: kjnowicki/PredictBallTests
+          ref: ${{ inputs.test_ref || 'main' }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Validate target Tailscale URL
+        id: validate
+        shell: bash
+        env:
+          TARGET_URL: ${{ inputs.target_url }}
+        run: |
+          node -e '
+            const raw = (process.env.TARGET_URL || "").trim().replace(/\/+$/, "");
+            let parsed;
+            try {
+              parsed = new URL(raw);
+            } catch {
+              console.error(`Invalid URL: ${raw}`);
+              process.exit(1);
+            }
+            const validProtocol = parsed.protocol === "http:" || parsed.protocol === "https:";
+            const noCredentials = !parsed.username && !parsed.password;
+            // Enforce Tailscale MagicDNS / Serve / Funnel (*.ts.net) hostnames
+            const validHost = /^([a-zA-Z0-9-]+\.)+ts\.net$/.test(parsed.hostname);
+            const safeChars = /^https?:\/\/([a-zA-Z0-9-]+\.)+ts\.net(:[0-9]{1,5})?(\/[a-zA-Z0-9._~\/-]*)?$/.test(raw);
+            if (!validProtocol || !noCredentials || !validHost || !safeChars) {
+              console.error(`Target URL must be a valid Tailscale (*.ts.net) URL. Got: ${raw}`);
+              process.exit(1);
+            }
+            const fs = require("fs");
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `base_url=${raw}\n`);
+          '
+
+      - name: Install dependencies
+        shell: bash
+        run: npm ci
+
+      - name: Ensure Chromium browser is installed
+        shell: bash
+        # Persisted in ~/.cache/ms-playwright on the self-hosted runner (~1s no-op after first run)
+        run: npx playwright install chromium
+
+      - name: Run Playwright tests
+        shell: bash
+        env:
+          CI: 'true'
+          BASE_URL: ${{ steps.validate.outputs.base_url }}
+          TEST_USERNAME: ${{ secrets.TEST_USERNAME }}
+          TEST_PASSWORD: ${{ secrets.TEST_PASSWORD }}
+        run: npm test
+
+      - name: Upload Playwright report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          if-no-files-found: ignore
+          retention-days: 14

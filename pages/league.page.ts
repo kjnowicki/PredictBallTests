@@ -18,6 +18,8 @@ export class LeaguePage extends BasePage {
   }
 
   getPlayerRow(playerName: string): Locator {
-    return this.standingsRows.filter({ hasText: playerName });
+    return this.standingsRows.filter({
+      has: this.page.locator('td').nth(1).getByText(playerName, { exact: true }),
+    });
   }
 }

@@ -29,11 +29,15 @@ function loadDotEnv(): void {
 
 loadDotEnv();
 
+const baseUrl = (process.env.BASE_URL || 'https://test.predict-ball.eu').replace(/\/+$/, '');
+
 export const ENV = {
-  baseUrl: (process.env.BASE_URL || 'https://test.predict-ball.eu').replace(/\/+$/, ''),
+  baseUrl,
+  apiBaseUrl: (process.env.API_BASE_URL || baseUrl).replace(/\/+$/, ''),
   tester: {
     username: process.env.TEST_USERNAME || 'tester',
     password: process.env.TEST_PASSWORD || 'test',
   },
+  testDataToken: (process.env.TEST_DATA_TOKEN || '').trim(),
   authFile: path.resolve(__dirname, '..', 'playwright', '.auth', 'tester.json'),
 } as const;

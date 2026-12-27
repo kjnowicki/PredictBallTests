@@ -17,6 +17,8 @@ on:
         required: false
       TEST_PASSWORD:
         required: false
+      TEST_DATA_TOKEN:
+        required: false
 
   workflow_dispatch:
     inputs:
@@ -95,6 +97,7 @@ jobs:
           BASE_URL: ${{ steps.validate.outputs.base_url }}
           TEST_USERNAME: ${{ secrets.TEST_USERNAME }}
           TEST_PASSWORD: ${{ secrets.TEST_PASSWORD }}
+          TEST_DATA_TOKEN: ${{ secrets.TEST_DATA_TOKEN }}
         run: npm test
 
       - name: Upload Playwright report

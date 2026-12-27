@@ -3,12 +3,23 @@ import path from 'path';
 import { test as setup, expect } from '../fixtures/pages.fixture';
 import { ENV } from '../config/env';
 
-setup('authenticate as tester and save storageState', async ({ page, loginPage, homePage }) => {
+const REQUIRED_COMPETITIONS = ['Premier League', 'Primera Division'] as const;
+
+setup('authenticate as tester and save storageState', async ({ page, loginPage, homePage, testData }) => {
+  if (testData.isConfigured()) {
+    await testData.seed();
+  }
+
   await loginPage.goto();
   await loginPage.login(ENV.tester.username, ENV.tester.password);
 
   await page.waitForURL('**/home');
   await expect(homePage.yourCompetitionsCard).toBeVisible();
+
+  for (const competition of REQUIRED_COMPETITIONS) {
+    await homePage.ensureCompetitionJoined(competition);
+    await expect(homePage.getCompetitionLink(competition)).toBeVisible();
+  }
 
   // Verify auth cookies are present before capturing storageState
   const cookies = await page.context().cookies();

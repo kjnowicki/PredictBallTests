@@ -58,18 +58,18 @@ jobs:
 
       - name: Validate target Tailscale URL
         id: validate
-        shell: bash
+        uses: actions/github-script@v7
         env:
           TARGET_URL: ${{ inputs.target_url }}
-        run: |
-          node -e '
+        with:
+          script: |
             const raw = (process.env.TARGET_URL || "").trim().replace(/\/+$/, "");
             let parsed;
             try {
               parsed = new URL(raw);
             } catch {
-              console.error(`Invalid URL: ${raw}`);
-              process.exit(1);
+              core.setFailed(`Invalid URL: ${raw}`);
+              return;
             }
             const validProtocol = parsed.protocol === "http:" || parsed.protocol === "https:";
             const noCredentials = !parsed.username && !parsed.password;
@@ -77,24 +77,19 @@ jobs:
             const validHost = /^([a-zA-Z0-9-]+\.)+ts\.net$/.test(parsed.hostname);
             const safeChars = /^https?:\/\/([a-zA-Z0-9-]+\.)+ts\.net(:[0-9]{1,5})?(\/[a-zA-Z0-9._~\/-]*)?$/.test(raw);
             if (!validProtocol || !noCredentials || !validHost || !safeChars) {
-              console.error(`Target URL must be a valid Tailscale (*.ts.net) URL. Got: ${raw}`);
-              process.exit(1);
+              core.setFailed(`Target URL must be a valid Tailscale (*.ts.net) URL. Got: ${raw}`);
+              return;
             }
-            const fs = require("fs");
-            fs.appendFileSync(process.env.GITHUB_OUTPUT, `base_url=${raw}\n`);
-          '
+            core.setOutput("base_url", raw);
 
       - name: Install dependencies
-        shell: bash
         run: npm ci
 
       - name: Ensure Chromium browser is installed
-        shell: bash
-        # Persisted in ~/.cache/ms-playwright on the self-hosted runner (~1s no-op after first run)
+        # Persisted in the runner's Playwright browser cache (~1s no-op after first run)
         run: npx playwright install chromium
 
       - name: Run Playwright tests
-        shell: bash
         env:
           CI: 'true'
           BASE_URL: ${{ steps.validate.outputs.base_url }}

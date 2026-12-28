@@ -12,7 +12,18 @@ export default defineConfig({
   expect: {
     timeout: 15_000,
   },
-  reporter: [['list'], ['html', { open: 'never' }]],
+  reporter: process.env.CI
+    ? [
+        ['list'],
+        ['github'],
+        ['json', { outputFile: 'test-results/results.json' }],
+        ['html', { open: 'never' }],
+      ]
+    : [
+        ['list'],
+        ['json', { outputFile: 'test-results/results.json' }],
+        ['html', { open: 'never' }],
+      ],
   use: {
     baseURL: ENV.baseUrl,
     // Test UI (public) calls the test API hosted on Tailscale (*.ts.net, local address space in Chrome 142+)

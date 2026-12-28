@@ -92,13 +92,385 @@ jobs:
         run: npx playwright install chromium
 
       - name: Run Playwright tests
+        id: run_tests
         env:
           CI: 'true'
           BASE_URL: ${{ steps.validate.outputs.base_url }}
           TEST_USERNAME: ${{ secrets.TEST_USERNAME }}
           TEST_PASSWORD: ${{ secrets.TEST_PASSWORD }}
           TEST_DATA_TOKEN: ${{ secrets.TEST_DATA_TOKEN }}
-        run: npm test
+          PLAYWRIGHT_HTML_OPEN: 'never'
+          PLAYWRIGHT_JSON_OUTPUT_DIR: 'test-results'
+          PLAYWRIGHT_JSON_OUTPUT_NAME: 'results.json'
+        run: npx playwright test "--reporter=list,github,html,json"
+
+      - name: Publish Playwright summary
+        if: always()
+        uses: actions/github-script@v7
+        env:
+          TARGET_URL: ${{ steps.validate.outputs.base_url || inputs.target_url }}
+          TEST_REF: ${{ inputs.test_ref || 'main' }}
+          RUN_OUTCOME: ${{ steps.run_tests.outcome }}
+        with:
+          script: |
+            const fs = require('fs');
+            const path = require('path');
+
+            const resultsPath = path.join('test-results', 'results.json');
+            const summaryJsonPath = path.join('test-results', 'e2e-summary.json');
+            const targetUrl = process.env.TARGET_URL || '';
+            const testRef = process.env.TEST_REF || 'main';
+            const runOutcome = process.env.RUN_OUTCOME || 'unknown';
+
+            const stripAnsi = (str) =>
+              String(str || '').replace(
+                /[\u001b\u009b][[()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><~]/g,
+                ''
+              );
+
+            const formatDuration = (ms) => {
+              if (!Number.isFinite(ms) || ms < 0) return '0ms';
+              if (ms < 1000) return `${Math.round(ms)}ms`;
+              const totalSeconds = ms / 1000;
+              if (totalSeconds < 60) return `${totalSeconds.toFixed(1)}s`;
+              const mins = Math.floor(totalSeconds / 60);
+              const secs = (totalSeconds % 60).toFixed(1);
+              return `${mins}m ${secs}s`;
+            };
+
+            const escapeMdCell = (str) =>
+              String(str || '')
+                .replace(/\\/g, '\\\\')
+                .replace(/\|/g, '\\|')
+                .replace(/\r?\n/g, ' ');
+
+            const escapeHtml = (str) =>
+              String(str || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;');
+
+            const fenceBlock = (content, lang = 'text') => {
+              const cleaned = String(content || '').trim();
+              const maxTicks = Math.max(
+                3,
+                ...(cleaned.match(/`+/g) || []).map((m) => m.length + 1)
+              );
+              const fence = '`'.repeat(maxTicks);
+              return `${fence}${lang}\n${cleaned}\n${fence}`;
+            };
+
+            const extractErrorText = (err) => {
+              if (!err) return '';
+              const msg = stripAnsi(err.message || err.value || '').trim();
+              const stack = stripAnsi(err.stack || '').trim();
+              if (stack && msg) {
+                if (stack.includes(msg)) return stack;
+                const firstLine = msg.split(/\r?\n/)[0];
+                if (firstLine && stack.startsWith(firstLine)) {
+                  const rest = stack.slice(firstLine.length).replace(/^\r?\n/, '');
+                  return rest ? `${msg}\n${rest}` : msg;
+                }
+                return `${msg}\n\n${stack}`;
+              }
+              return stack || msg;
+            };
+
+            const truncate = (str, maxLen = 2500) =>
+              str.length > maxLen ? `${str.slice(0, maxLen)}\n... (truncated)` : str;
+
+            const writeSummary = async (markdown, summaryObj) => {
+              fs.mkdirSync(path.dirname(summaryJsonPath), { recursive: true });
+              fs.writeFileSync(summaryJsonPath, JSON.stringify(summaryObj, null, 2));
+              await core.summary.addRaw(markdown).write();
+            };
+
+            const testsRan = ['success', 'failure', 'cancelled'].includes(runOutcome);
+            if (!testsRan || !fs.existsSync(resultsPath)) {
+              const reason = !testsRan
+                ? `Playwright tests did not execute (step outcome: \`${runOutcome}\`). Check earlier setup steps in the job logs.`
+                : `Playwright did not produce \`${resultsPath}\` (step outcome: \`${runOutcome}\`). Check the \`Run Playwright tests\` step logs.`;
+              const icon = runOutcome === 'cancelled' ? '⚠️' : '❌';
+              const md = [
+                `## ${icon} Playwright E2E Report — No Test Results`,
+                '',
+                `- **Target:** \`${targetUrl}\``,
+                `- **Test Ref:** \`kjnowicki/PredictBallTests@${testRef}\``,
+                `- **Reason:** ${reason}`,
+                '',
+              ].join('\n');
+              await writeSummary(md, {
+                status: runOutcome === 'cancelled' ? 'cancelled' : 'no_results',
+                total: 0,
+                passed: 0,
+                failed: 0,
+                flaky: 0,
+                skipped: 0,
+                durationMs: 0,
+                failedTests: [],
+                flakyTests: [],
+                globalErrors: [reason],
+              });
+              return;
+            }
+
+            let report;
+            try {
+              report = JSON.parse(fs.readFileSync(resultsPath, 'utf8'));
+            } catch (err) {
+              const msg = `Failed to parse \`${resultsPath}\`: ${err.message}`;
+              await writeSummary(`## ❌ Playwright E2E Report — Parse Error\n\n${msg}\n`, {
+                status: 'no_results',
+                total: 0,
+                passed: 0,
+                failed: 0,
+                flaky: 0,
+                skipped: 0,
+                durationMs: 0,
+                failedTests: [],
+                flakyTests: [],
+                globalErrors: [msg],
+              });
+              return;
+            }
+
+            const tests = [];
+            const walkSuite = (suite, describePath, inheritedFile) => {
+              const file = suite.file || inheritedFile || '';
+              const nextDescribe = [...describePath];
+              if (suite.title && suite.title !== file && suite.title !== inheritedFile) {
+                nextDescribe.push(suite.title);
+              }
+
+              for (const spec of suite.specs || []) {
+                const specFile = spec.file || file || '';
+                const specLine = spec.line || 0;
+                const fullTitle = [...nextDescribe, spec.title].filter(Boolean).join(' › ');
+
+                for (const t of spec.tests || []) {
+                  const results = t.results || [];
+                  const lastResult = results[results.length - 1] || {};
+                  const totalDurationMs = results.reduce((sum, r) => sum + (r.duration || 0), 0);
+                  const lastDurationMs = lastResult.duration || 0;
+                  const retries = Math.max(0, results.length - 1);
+
+                  let status = 'passed';
+                  if (t.status === 'unexpected') status = 'failed';
+                  else if (t.status === 'flaky') status = 'flaky';
+                  else if (t.status === 'skipped') status = 'skipped';
+                  else if (t.status === 'expected') status = 'passed';
+                  else if (lastResult.status && ['failed', 'timedOut', 'interrupted'].includes(lastResult.status)) {
+                    status = 'failed';
+                  }
+
+                  const attemptErrors = [];
+                  const attachmentNames = new Set();
+                  for (const r of results) {
+                    const errs = Array.isArray(r.errors) && r.errors.length > 0
+                      ? r.errors
+                      : (r.error ? [r.error] : []);
+                    const combined = errs.map(extractErrorText).filter(Boolean).join('\n\n');
+                    if (combined) {
+                      attemptErrors.push({
+                        attempt: (r.retry || 0) + 1,
+                        status: r.status || 'failed',
+                        text: truncate(combined, 2500),
+                      });
+                    }
+                    for (const att of r.attachments || []) {
+                      if (att && att.name) attachmentNames.add(att.name);
+                    }
+                  }
+
+                  tests.push({
+                    file: specFile,
+                    line: specLine,
+                    title: fullTitle,
+                    project: t.projectName || '',
+                    status,
+                    durationMs: lastDurationMs,
+                    totalDurationMs,
+                    retries,
+                    attemptErrors,
+                    attachments: Array.from(attachmentNames),
+                  });
+                }
+              }
+
+              for (const child of suite.suites || []) {
+                walkSuite(child, nextDescribe, file);
+              }
+            };
+
+            for (const suite of report.suites || []) {
+              walkSuite(suite, [], '');
+            }
+
+            const globalErrors = (report.errors || [])
+              .map(extractErrorText)
+              .filter(Boolean)
+              .map((e) => truncate(e, 2500));
+
+            const passedTests = tests.filter((t) => t.status === 'passed');
+            const failedTests = tests.filter((t) => t.status === 'failed');
+            const flakyTests = tests.filter((t) => t.status === 'flaky');
+            const skippedTests = tests.filter((t) => t.status === 'skipped');
+            const wallDurationMs =
+              typeof report.stats?.duration === 'number'
+                ? report.stats.duration
+                : tests.reduce((sum, t) => sum + t.totalDurationMs, 0);
+
+            let overallStatus = 'passed';
+            let statusIcon = '✅';
+            let statusLabel = 'Passed';
+            if (runOutcome === 'cancelled') {
+              overallStatus = 'cancelled';
+              statusIcon = '⚠️';
+              statusLabel = 'Cancelled';
+            } else if (failedTests.length > 0 || globalErrors.length > 0 || runOutcome === 'failure') {
+              overallStatus = 'failed';
+              statusIcon = '❌';
+              statusLabel = 'Failed';
+            } else if (flakyTests.length > 0) {
+              overallStatus = 'flaky';
+              statusIcon = '⚠️';
+              statusLabel = 'Passed (with flaky tests)';
+            }
+
+            const lines = [
+              `## ${statusIcon} Playwright E2E Report — ${statusLabel}`,
+              '',
+              `- **Target:** \`${targetUrl}\``,
+              `- **Test Ref:** \`kjnowicki/PredictBallTests@${testRef}\``,
+              `- **Duration:** ${formatDuration(wallDurationMs)}`,
+              '',
+              '| Total | ✅ Passed | ❌ Failed | 🔄 Flaky | ⏭️ Skipped | ⏱️ Duration |',
+              '| ---: | ---: | ---: | ---: | ---: | ---: |',
+              `| ${tests.length} | ${passedTests.length} | ${failedTests.length} | ${flakyTests.length} | ${skippedTests.length} | ${formatDuration(wallDurationMs)} |`,
+              '',
+            ];
+
+            if (globalErrors.length > 0) {
+              lines.push(`### 🚨 Global Errors (${globalErrors.length})`, '');
+              for (const errText of globalErrors) {
+                lines.push(fenceBlock(errText, 'text'), '');
+              }
+            }
+
+            if (failedTests.length > 0) {
+              lines.push(`### ❌ Failed Tests (${failedTests.length})`, '');
+              for (const t of failedTests) {
+                const loc = t.line ? `${t.file}:${t.line}` : t.file;
+                const meta = [
+                  `\`${loc}\``,
+                  t.project ? `Project: \`${t.project}\`` : '',
+                  `Duration: ${formatDuration(t.durationMs)}`,
+                  t.retries > 0 ? `Retries: ${t.retries}` : '',
+                  t.attachments.length > 0 ? `Attachments: ${t.attachments.map((a) => `\`${a}\``).join(', ')}` : '',
+                ].filter(Boolean).join(' · ');
+
+                lines.push(`#### ${t.title}`, '', meta, '');
+                if (t.attemptErrors.length > 0) {
+                  const lastErr = t.attemptErrors[t.attemptErrors.length - 1];
+                  lines.push(fenceBlock(lastErr.text, 'text'), '');
+                  if (t.attemptErrors.length > 1) {
+                    lines.push(
+                      `<details><summary>Previous attempt errors (${t.attemptErrors.length - 1})</summary>`,
+                      ''
+                    );
+                    for (const prev of t.attemptErrors.slice(0, -1)) {
+                      lines.push(`**Attempt #${prev.attempt} (${prev.status})**`, '', fenceBlock(prev.text, 'text'), '');
+                    }
+                    lines.push('</details>', '');
+                  }
+                }
+              }
+            }
+
+            if (flakyTests.length > 0) {
+              lines.push(`### 🔄 Flaky Tests (${flakyTests.length})`, '');
+              for (const t of flakyTests) {
+                const loc = t.line ? `${t.file}:${t.line}` : t.file;
+                lines.push(
+                  `<details><summary>🔄 <strong>${escapeHtml(t.title)}</strong> (<code>${escapeHtml(loc)}</code> · passed after ${t.retries} ${t.retries === 1 ? 'retry' : 'retries'})</summary>`,
+                  ''
+                );
+                for (const err of t.attemptErrors) {
+                  lines.push(`**Attempt #${err.attempt} (${err.status})**`, '', fenceBlock(err.text, 'text'), '');
+                }
+                lines.push('</details>', '');
+              }
+            }
+
+            if (tests.length > 0) {
+              const statusBadge = {
+                passed: '✅ Passed',
+                failed: '❌ Failed',
+                flaky: '🔄 Flaky',
+                skipped: '⏭️ Skipped',
+              };
+              const openAttr = tests.length <= 50 ? ' open' : '';
+              lines.push(
+                `### 📋 All Tests (${tests.length})`,
+                '',
+                `<details${openAttr}><summary>View all ${tests.length} test results</summary>`,
+                '',
+                '| Status | Spec | Test | Project | Duration | Retries |',
+                '| :--- | :--- | :--- | :--- | ---: | ---: |'
+              );
+              for (const t of tests) {
+                const loc = t.line ? `${t.file}:${t.line}` : t.file;
+                lines.push(
+                  `| ${statusBadge[t.status] || t.status} | \`${escapeMdCell(loc)}\` | ${escapeMdCell(t.title)} | \`${escapeMdCell(t.project)}\` | ${formatDuration(t.durationMs)} | ${t.retries} |`
+                );
+              }
+              lines.push('', '</details>', '');
+            }
+
+            lines.push(
+              '> 💡 Full interactive HTML report (with screenshots, videos, and Playwright traces) is attached below in the `playwright-report` artifact.',
+              ''
+            );
+
+            const compactSummary = {
+              status: overallStatus,
+              total: tests.length,
+              passed: passedTests.length,
+              failed: failedTests.length,
+              flaky: flakyTests.length,
+              skipped: skippedTests.length,
+              durationMs: wallDurationMs,
+              failedTests: failedTests.map((t) => ({
+                title: t.title,
+                file: t.file,
+                line: t.line,
+                project: t.project,
+                durationMs: t.durationMs,
+                retries: t.retries,
+                error: t.attemptErrors.length > 0
+                  ? truncate(t.attemptErrors[t.attemptErrors.length - 1].text, 600)
+                  : '',
+              })),
+              flakyTests: flakyTests.map((t) => ({
+                title: t.title,
+                file: t.file,
+                line: t.line,
+                project: t.project,
+                retries: t.retries,
+              })),
+              globalErrors: globalErrors.map((e) => truncate(e, 600)),
+            };
+
+            await writeSummary(lines.join('\n'), compactSummary);
+
+      - name: Upload E2E summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-summary
+          path: test-results/e2e-summary.json
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Upload Playwright report
         if: always()
